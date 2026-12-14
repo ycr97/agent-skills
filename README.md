@@ -16,6 +16,7 @@
 
 | Skill | 用途 | 状态 |
 | --- | --- | --- |
+| [`dev-flow`](skills/dev-flow/) | 先用最小样例验证关键假设，再按业务结果分步实现与审查。支持跨仓契约核对和 OpenSpec 变更。[使用示例](skills/dev-flow/examples/) | Preview v0.1 |
 | [`first-principles-learning`](skills/first-principles-learning/) | 通过第一性原理、心智模型、主动练习、苏格拉底式纠错、费曼复述和迁移测试，帮助用户真正理解和掌握复杂主题。 | Stable V1 |
 
 ## Agent 指令模板

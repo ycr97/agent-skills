@@ -1,0 +1,4 @@
+interface:
+  display_name: "Dev Flow"
+  short_description: "面向开发任务，先验证关键假设，再按可验收的业务行为逐步交付"
+  default_prompt: "用 $dev-flow 处理这个需求，先查现有实现，找出最可能导致返工的假设并选一个最小验证。"
