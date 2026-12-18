@@ -13,7 +13,7 @@ description: "处理软件需求、原型、技术计划、实现、缺陷、审
 
 - **标准**。新功能、复杂或高风险改动默认按下表推进。在 **S2、S3、S6** 交付审核内容后结束本轮，等用户明确认可。S8 仅本任务新建工作树且去留未定时询问。普通「请实现」或回答某个细节不代表已审过整份结果。
 - **自主**。用户明确要求自主完成、无需中途确认，或指定跳过某次审核时，按指定范围连续推进。保留规格、验证、审查和授权边界，未决的重大选择仍需询问。
-- **轻量**。目标明确、影响局部且低风险的小修直接定位、修改、验证、审查和收尾，无需正式文档或例行停顿。
+- **轻量**。目标明确、影响局部且低风险的小修直接定位、修改、验证、审查和收尾，无需正式文档或例行停顿。命中下方四类信号时先查证再定模式。涉及资金正确性、权限边界、不可逆副作用、跨仓契约兼容或关键规则仍不明确时默认标准模式，不能仅凭改动量判为轻量。
 - 阶段切换、提交审核与收到决定、切片完成、阻塞或交接时[更新断点](references/changes.md#更新断点)。审核前先保存，再给出阶段、产物位置、结论及待确认事项。复用仍有效的审核，审核通过不扩大操作授权。
 
 ## 先判断什么值得做
@@ -34,8 +34,8 @@ description: "处理软件需求、原型、技术计划、实现、缺陷、审
 | S3 技术方案与计划 | [验证关键假设](references/planning.md#技术选择)，跨仓时[查清契约](references/delivery.md#先用最小样例查清边界)。涉及后端时补全[后端设计](references/planning.md#后端设计)。[按业务切片](references/planning.md#按业务切片)并[自检](references/planning.md#开始实现前的自检)。**停，审方案与计划，同轮[选择开发方式](references/planning.md#选择开发方式)。** |
 | S4 开发环境准备 | 方案通过后按已确认的选择[准备分支或 Worktree](references/planning.md#分支准备)，核实各仓实际工作路径再编码。 |
 | S5 TDD 实现与整体验证 | 按切片[红-绿-重构逐项实施](references/implementation.md#执行计划)，缺陷先[定位](references/implementation.md#定位缺陷)。全切片完成后复用切片验证，补充端到端回归与[契约检查](references/delivery.md#检查与复用)。核心前提失效、修补扩散或连续两轮无进展时[停止当前路径](references/implementation.md#停止无效修补)。 |
-| S6 审查与代码提交 | [分别核对需求和工程质量](references/delivery.md#审查变更)，[RSP 项目调用 yh-review](references/delivery.md#团队审查)。修复、复验并[核实结论](references/delivery.md#完成前核实)。**停，审结果与风险，同轮选择提交方式。** 通过后按授权[提交与推送](references/delivery.md#提交与推送)。 |
-| S7 归档与发布检查 | 按项目约定和授权[归档本次交付记录](references/changes.md#完成与归档)，无论是否落盘归档，按最终差异做[发布前检查](references/publish.md)，给出推包、配置和部署顺序（UAT 由用户部署）。 |
+| S6 审查与代码提交 | [分别核对需求和工程质量](references/delivery.md#审查变更)，执行项目或用户指定的[团队审查](references/delivery.md#团队审查)。修复、复验并[核实结论](references/delivery.md#完成前核实)。**停，审结果与风险，同轮选择提交方式。** 通过后按授权[提交与推送](references/delivery.md#提交与推送)。 |
+| S7 归档与发布检查 | 按项目约定和授权[归档本次交付记录](references/changes.md#完成与归档)，无论是否落盘归档，按最终差异做[发布前检查](references/publish.md)，给出推包、配置和部署顺序。 |
 | S8 工作区清理 | 仅处理本任务新建的 Worktree，可保留、延后或明确授权后[安全清理](references/changes.md#工作区清理)。后续单独清理直接进入本阶段。 |
 
 用同一条验收例贯穿决策、实现和审查。变更或接续时[对照基线与差异](references/changes.md)。详见[完整演练](examples/README.md)。

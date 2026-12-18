@@ -21,7 +21,7 @@ echo '{"stage":"S2","checkpoint":"需求草稿","next_action":"核实冲突反�
 
 仅新任务用 `init`。默认 `standard`。用户明确全程免审才用 `autonomous`，低风险小修需接力可用 `light`，两者初始化为免例行审核，在工作记录注明依据。只免某一项时用标准模式单独更新该项。
 
-`save` 合并顶层字段，`gates`、`gate_versions` 和 `artifacts` 按键合并，数组整体替换。移除旧制品引用时将对应键设为 `null`。工具只校验记录一致性，审批、代码和测试证据仍由 Agent 核实。
+`save` 合并顶层字段，`gates`、`gate_versions` 和 `artifacts` 按键合并，数组整体替换。移除旧制品引用时将对应键设为 `null`。工具校验记录一致性和新登记的工作树移除结果，审批、代码和测试证据仍由 Agent 核实。
 
 ## 更新断点
 
@@ -35,9 +35,9 @@ echo '{"stage":"S2","checkpoint":"需求草稿","next_action":"核实冲突反�
 | 切片完成、验证或审查后 | 对照验收例记实际结果、证据位置和未验证范围，未跑标 `NOT_RUN`。更新涉及仓库的 HEAD 和改动范围。S6 单列团队审查结果，技术审查通过不代表用户同意。 |
 | 阻塞、熔断、暂停或换 Agent | 立即保存可复现输入、已查事实、无效路径和下一步。无法继续时记 `BLOCKED` 和解除条件，解除后清理对应阻塞。主动交接时告知任务路径，避免两端同时修改。 |
 
-`repositories` 只列本次开发仓库。数组整体保存，每次先读现状，保留其他仓的进度。
+`repositories` 只列本次开发仓库，以唯一且稳定的 `name` 标识。数组整体保存，S4 起允许新增，不得漏仓。确认缩减范围时先在 `worklog.md` 记录原因，再随完整剩余数组传 `"remove_repositories":{"app":"本期不再改 app"}`，原因原文须与记录一致。有本任务工作树的仓库保留到 S8 确认保留或核实移除，不能丢弃待定或延后清理的记录。
 
-- S4 记 `name`、原仓路径 `path`、`baseline`、固定 `base_commit`、`branch`、`head` 和 `strategy`（复用 `reuse`、新分支 `feature`、新工作树 `worktree`）。保留原有改动归属。独立工作树另记 `worktree.path` 绝对路径、`created_by_task` 和 `cleanup`，本次创建为 `true/PENDING`，复用已有为 `false/SKIPPED`。
+- S4 记 `name`、原仓绝对路径 `path`、`baseline`、固定 `base_commit`、`branch`、`head` 和 `strategy`（复用 `reuse`、新分支 `feature`、新工作树 `worktree`）。保留原有改动归属。独立工作树另记 `worktree.path` 绝对路径、`created_by_task` 和 `cleanup`，本次创建为 `true/PENDING`，复用已有为 `false/SKIPPED`。
 - S6 记 [提交选择](delivery.md#提交与推送) `submission`。提交和推送分别写 `commit`、`push` 对象，记录 `status`（`DONE`、`FAILED` 或 `NOT_RUN`）与实际 `sha`，推送另记 `remote` 和目标 `branch`。失败原因写入工作记录。进入 S7 前逐仓核实所选动作。
 
 ## 恢复工作
@@ -67,6 +67,6 @@ S7 同步按最终差异做[发布前检查](publish.md)，简短结论写入工
 
 1. 清理必须有明确授权。核对建树记录、原仓 `git worktree list --porcelain` 中的真实路径、分支和 HEAD。主工作树、复用的工作树、归属不清或已被其他任务接用的一律不移除。
 2. 逐树检查 `git status --short --untracked-files=all --ignored`。有未提交修改、未跟踪文件、需保留的忽略文件或唯一制品时保留。核实提交可从保留的分支找回，选择推送的还需核实远端。已推送不代表允许清理。
-3. 仅从原仓执行 `git worktree remove <已核实路径>`，再查工作树列表和分支。禁止强制移除、直接删目录或顺带删除本地及远程分支。失败或条件不满足时保留，记明原因与后续动作。
+3. 仅从原仓执行 `git worktree remove <已核实路径>`，再查工作树列表和分支。禁止强制移除、直接删目录或顺带删除本地及远程分支。首次记 `REMOVED` 时，工具只读核实工作树路径已消失且原仓不再登记该路径。核实失败记 `DEFERRED`，说明原因与后续动作。
 
 逐仓更新 `worktree.cleanup` 为 `KEPT`、`DEFERRED` 或核实移除后的 `REMOVED`。顶层 `cleanup` 按 `PENDING → DEFERRED → KEPT → REMOVED` 优先级汇总，无目标为 `SKIPPED`。所有去留明确后即可记 `DONE`，清理延后不阻塞开发完结。后续单独清理重新核实授权和现场，只更新清理记录，不重跑开发流程。
