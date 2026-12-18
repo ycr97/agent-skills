@@ -46,38 +46,40 @@ class CheckpointTest(unittest.TestCase):
     def test_review_and_changed_requirement(self):
         self.call("save", {"stage": "S3"}, error=True)
         self.call("save", {"stage": "S3", "gates": {"S2": "APPROVED"}}, error=True)
-        self.call("save", {"stage": "S4a", "gates": {"S2": "APPROVED"},
+        self.call("save", {"stage": "S3", "gates": {"S2": "APPROVED"},
                            "gate_versions": {"S2": "需求 v1"}})
-        self.call("save", {"stage": "S4b", "gates": {"S4a": "APPROVED"},
-                           "gate_versions": {"S4a": "方案 v1"},
+        self.call("save", {"stage": "S4"}, error=True)
+        self.call("save", {"stage": "S4", "gates": {"S3": "APPROVED"},
+                           "gate_versions": {"S3": "方案 v1"}})
+        self.call("save", {"stage": "S5",
                            "checkpoint": "T2", "next_action": "验证尾行冲突"})
         self.assertEqual(self.call("show")["checkpoint"], "T2")
-        self.call("save", {"stage": "S8"}, error=True)
-        self.call("save", {"stage": "S2", "gates": {"S2": "STALE", "S4a": "STALE"},
+        self.call("save", {"stage": "S7"}, error=True)
+        self.call("save", {"stage": "S2", "gates": {"S2": "STALE", "S3": "STALE"},
                            "checkpoint": "需求变化", "next_action": "重审异额处理"})
-        self.call("save", {"stage": "S4b"}, error=True)
+        self.call("save", {"stage": "S5"}, error=True)
         self.assertEqual(self.call("show")["stage"], "S2")
 
     def test_resubmit_only_current_stale_gate(self):
-        self.call("save", {"stage": "S2", "gates": {"S2": "STALE", "S4a": "STALE"}})
+        self.call("save", {"stage": "S2", "gates": {"S2": "STALE", "S3": "STALE"}})
         waiting = self.call("save", {"stage": "S2", "status": "WAITING_REVIEW"})
         self.assertEqual(waiting["gates"]["S2"], "PENDING")
-        self.assertEqual(waiting["gates"]["S4a"], "STALE")
+        self.assertEqual(waiting["gates"]["S3"], "STALE")
         self.call("save", {"gates": {"S2": "WAIVED"}}, error=True)
         self.call("save", {"gates": {"S2": "APPROVED"}, "gate_versions": {"S2": "需求 v2"}},
                   error=True)
         self.assertEqual(self.call("show"), waiting)
 
     def test_reapproval_requires_explicit_version(self):
-        self.call("save", {"stage": "S4b", "gates": {"S2": "APPROVED", "S4a": "APPROVED"},
-                           "gate_versions": {"S2": "需求 v1", "S4a": "方案 v1"}})
-        stale = self.call("save", {"stage": "S4a", "gates": {"S4a": "STALE"}})
+        self.call("save", {"stage": "S5", "gates": {"S2": "APPROVED", "S3": "APPROVED"},
+                           "gate_versions": {"S2": "需求 v1", "S3": "方案 v1"}})
+        stale = self.call("save", {"stage": "S3", "gates": {"S3": "STALE"}})
         self.assertEqual(stale["gate_versions"], {"S2": "需求 v1"})
         self.call("save", {"status": "WAITING_REVIEW"})
-        approval = {"stage": "S4b", "status": "IN_PROGRESS", "gates": {"S4a": "APPROVED"}}
+        approval = {"stage": "S5", "status": "IN_PROGRESS", "gates": {"S3": "APPROVED"}}
         self.call("save", approval, error=True)
-        result = self.call("save", dict(approval, gate_versions={"S4a": "方案 v2"}))
-        self.assertEqual(result["gate_versions"], {"S2": "需求 v1", "S4a": "方案 v2"})
+        result = self.call("save", dict(approval, gate_versions={"S3": "方案 v2"}))
+        self.assertEqual(result["gate_versions"], {"S2": "需求 v1", "S3": "方案 v2"})
 
     def test_legacy_pending_version_cannot_approve(self):
         # 旧版任务可能在待审时仍带有上一次的版本。
@@ -88,15 +90,78 @@ class CheckpointTest(unittest.TestCase):
         self.assertEqual(self.call("show"), legacy)
 
     def test_blocked_and_done(self):
-        waived = {"S2": "WAIVED", "S4a": "WAIVED", "S6": "WAIVED"}
+        waived = {"S2": "WAIVED", "S3": "WAIVED", "S6": "WAIVED"}
         self.call("save", {"mode": "autonomous", "stage": "S6", "gates": waived,
                            "status": "BLOCKED", "blockers": ["缺少团队审查"],
                            "checkpoint": "S6", "next_action": "补跑团队审查"})
-        closed = {"stage": "S8", "status": "DONE", "checkpoint": "", "next_action": ""}
+        closed = {"stage": "S7", "status": "DONE", "checkpoint": "", "next_action": ""}
         self.call("save", closed, error=True)
         self.assertEqual(self.call("show")["status"], "BLOCKED")
         self.call("save", dict(closed, blockers=[]))
-        self.assertEqual(self.call("show")["status"], "DONE")
+        self.assertEqual(self.call("show")["cleanup"], "SKIPPED")
+
+    def test_push_retry_preserves_successful_repository(self):
+        first = {"name": "api", "submission": "PUSH", "commit": {"status": "DONE", "sha": "abc"},
+                 "push": {"status": "DONE", "remote": "origin", "branch": "feature/api", "sha": "abc"}}
+        second = {"name": "app", "submission": "PUSH", "commit": {"status": "DONE", "sha": "def"},
+                  "push": {"status": "FAILED", "remote": "origin", "branch": "feature/app"}}
+        self.call("save", {"stage": "S6", "gates": dict.fromkeys(("S2", "S3", "S6"), "WAIVED"),
+                           "status": "BLOCKED", "blockers": ["app 推送失败"],
+                           "repositories": [first, second]})
+        resume = {"stage": "S7", "status": "IN_PROGRESS", "blockers": []}
+        self.call("save", resume, error=True)
+        repos = self.call("show")["repositories"]
+        repos[1]["push"].update(status="DONE", sha="wrong")
+        self.call("save", dict(resume, repositories=repos), error=True)
+        repos[1]["push"]["sha"] = "def"
+        saved = self.call("save", dict(resume, repositories=repos))
+        self.assertEqual(saved["repositories"][0], first)
+
+    def test_deferred_cleanup_after_delivery(self):
+        tree = {"path": "/tmp/worktrees/feature/app", "created_by_task": True, "cleanup": "PENDING"}
+        repo = {"name": "app", "strategy": "worktree", "worktree": tree, "submission": "LOCAL"}
+        self.call("save", {"stage": "S7", "gates": dict.fromkeys(("S2", "S3", "S6"), "WAIVED"),
+                           "repositories": [repo]})
+        done = {"status": "DONE", "checkpoint": "", "next_action": ""}
+        self.call("save", done, error=True)
+        self.call("save", {"stage": "S8", "status": "WAITING_REVIEW"})
+        self.call("save", done, error=True)
+        tree["cleanup"] = "DEFERRED"
+        self.call("save", dict(done, repositories=[repo]))
+        self.assertEqual(self.call("show")["cleanup"], "DEFERRED")
+        tree["cleanup"] = "REMOVED"
+        saved = self.call("save", {"repositories": [repo]})
+        self.assertEqual((saved["status"], saved["cleanup"]), ("DONE", "REMOVED"))
+
+    def test_reused_tree_is_not_a_cleanup_target(self):
+        tree = {"path": "/tmp/existing/app", "created_by_task": False, "cleanup": "SKIPPED"}
+        repo = {"name": "app", "strategy": "reuse", "worktree": tree, "submission": "COMMIT",
+                "commit": {"status": "DONE", "sha": "abc"}}
+        self.call("save", {"stage": "S7", "gates": dict.fromkeys(("S2", "S3", "S6"), "WAIVED"),
+                           "repositories": [repo]})
+        self.call("save", {"stage": "S8", "status": "WAITING_REVIEW"}, error=True)
+        tree["cleanup"] = "REMOVED"
+        self.call("save", {"repositories": [repo]}, error=True)
+        self.assertEqual(self.call("show")["cleanup"], "SKIPPED")
+
+    def test_protect_handoff_and_handle_partial_cleanup(self):
+        gates = dict.fromkeys(("S2", "S3", "S6"), "WAIVED")
+        repos = [{"name": name, "strategy": "worktree", "submission": "LOCAL",
+                  "worktree": {"path": str(self.task.parent / name), "created_by_task": True,
+                               "cleanup": "PENDING"}} for name in ("api", "app")]
+        original = repos[0]["worktree"]["path"]
+        repos[0]["worktree"]["path"] = str(self.task.parent)
+        self.call("save", {"stage": "S7", "gates": gates, "repositories": repos}, error=True)
+        repos[0]["worktree"]["path"] = original
+        self.call("save", {"stage": "S7", "gates": gates, "repositories": repos})
+        repos[0]["worktree"]["cleanup"] = "REMOVED"
+        self.call("save", {"repositories": repos}, error=True)
+        saved = self.call("save", {"stage": "S8", "repositories": repos})
+        self.assertEqual(saved["cleanup"], "PENDING")
+        repos[1]["worktree"]["cleanup"] = "KEPT"
+        saved = self.call("save", {"repositories": repos, "status": "DONE",
+                                   "checkpoint": "", "next_action": ""})
+        self.assertEqual(saved["cleanup"], "KEPT")
 
     def test_damaged_file_is_preserved(self):
         self.state.write_bytes(b'{"stage":')

@@ -9,8 +9,8 @@ import sys
 import tempfile
 
 
-STAGES = ("S1", "S2", "S3", "S4a", "S4b", "S5", "S6", "S8")
-GATES = ("S2", "S4a", "S6")
+STAGES = ("S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8")
+GATES = ("S2", "S3", "S6")
 MODES = ("standard", "autonomous", "light")
 LOG = """# 当前工作记录
 
@@ -31,9 +31,47 @@ def initial(task_id, mode):
         "id": task_id, "mode": mode, "stage": "S1", "status": "IN_PROGRESS",
         "gates": dict.fromkeys(GATES, "PENDING" if mode == "standard" else "WAIVED"),
         "gate_versions": {},
-        "repositories": [], "artifacts": {"worklog": "worklog.md"},
+        "repositories": [], "cleanup": "SKIPPED", "artifacts": {"worklog": "worklog.md"},
         "checkpoint": "需求读取", "next_action": "核对需求来源和现有行为", "blockers": [],
     }
+
+
+def cleanup_status(repositories):
+    # 逐仓记录是唯一依据。部分清理时优先暴露尚待决定或延后的工作树。
+    states = set()
+    for repo in repositories:
+        if not isinstance(repo, dict) or not isinstance(repo.get("worktree", {}), dict):
+            raise ValueError("仓库及工作树记录必须为 JSON 对象")
+        tree = repo.get("worktree", {})
+        if tree.get("created_by_task") is not True:
+            if tree.get("cleanup", "SKIPPED") != "SKIPPED":
+                raise ValueError("不能清理非本任务创建的工作树")
+            continue
+        path = tree.get("path")
+        if repo.get("strategy") != "worktree" or not isinstance(path, str) or not Path(path).is_absolute():
+            raise ValueError("本任务工作树缺少开发方式或绝对路径")
+        state = tree.get("cleanup", "PENDING")
+        if state not in ("PENDING", "DEFERRED", "KEPT", "REMOVED"):
+            raise ValueError("工作树清理状态无效")
+        states.add(state)
+    return next((s for s in ("PENDING", "DEFERRED", "KEPT", "REMOVED") if s in states), "SKIPPED")
+
+
+def validate_submission(repo):
+    choice = repo.get("submission")
+    if choice == "LOCAL":
+        return
+    commit, push = repo.get("commit", {}), repo.get("push", {})
+    name = repo.get("name", "仓库")
+    if choice not in ("COMMIT", "PUSH"):
+        raise ValueError(f"{name} 未记录提交选择")
+    if not isinstance(commit, dict) or commit.get("status") != "DONE" or not commit.get("sha"):
+        raise ValueError(f"{name} 缺少已完成的提交")
+    if choice == "PUSH" and not (
+        isinstance(push, dict) and push.get("status") == "DONE"
+        and push.get("remote") and push.get("branch") and push.get("sha") == commit["sha"]
+    ):
+        raise ValueError(f"{name} 尚未核实目标分支已收到本次提交")
 
 
 def validate(data):
@@ -48,7 +86,7 @@ def validate(data):
     if status not in ("IN_PROGRESS", "WAITING_REVIEW", "BLOCKED", "DONE"):
         raise ValueError("未知任务状态")
     if set(data["gates"]) != set(GATES):
-        raise ValueError("审核点必须为 S2、S4a、S6")
+        raise ValueError("审核点必须为 S2、S3、S6")
     for gate, verdict in data["gates"].items():
         if verdict not in ("PENDING", "APPROVED", "WAIVED", "STALE"):
             raise ValueError(f"{gate} 审核状态无效")
@@ -57,13 +95,31 @@ def validate(data):
             raise ValueError(f"{gate} 缺少确认版本")
         if STAGES.index(stage) > STAGES.index(gate) and verdict not in ("APPROVED", "WAIVED"):
             raise ValueError(f"{gate} 未通过或未明确免审")
-    if status == "WAITING_REVIEW" and data["gates"].get(stage) != "PENDING":
+    cleanup = cleanup_status(data["repositories"])
+    if data["cleanup"] != cleanup:
+        raise ValueError("清理状态与逐仓记录不一致")
+    for repo in data["repositories"]:
+        tree = repo.get("worktree", {})
+        if stage in ("S5", "S6", "S7", "S8") and repo.get("strategy") == "worktree":
+            if tree.get("created_by_task") is not True:
+                raise ValueError("新建工作树需记录实际路径和归属，复用已有工作树请用 reuse")
+        if stage != "S8" and tree.get("cleanup") == "REMOVED":
+            raise ValueError("仅 S8 可记录本次工作树已移除")
+        if stage in ("S7", "S8"):
+            validate_submission(repo)
+    if stage == "S8" and cleanup == "SKIPPED":
+        raise ValueError("没有本任务创建的工作树，跳过 S8")
+    pending = cleanup if stage == "S8" else data["gates"].get(stage)
+    if status == "WAITING_REVIEW" and pending != "PENDING":
         raise ValueError("待审时应停在对应的待确认阶段")
     if status == "BLOCKED" and not data["blockers"]:
         raise ValueError("缺少阻塞原因")
     if status == "DONE":
-        if stage != "S8" or data["blockers"] or data["checkpoint"] or data["next_action"]:
-            raise ValueError("完成时应在 S8 并清空阻塞、断点和下一步")
+        final_stage = "S7" if cleanup == "SKIPPED" else "S8"
+        if stage != final_stage or cleanup == "PENDING":
+            raise ValueError(f"请在 {final_stage} 完成收尾并记录工作树去留")
+        if data["blockers"] or data["checkpoint"] or data["next_action"]:
+            raise ValueError("完成时应清空阻塞、断点和下一步")
     elif not data["checkpoint"].strip() or not data["next_action"].strip():
         raise ValueError("未完成任务需要断点和下一步")
 
@@ -71,6 +127,8 @@ def validate(data):
 def update(data, patch):
     if not isinstance(patch, dict) or "id" in patch or "worklog_sha256" in patch:
         raise ValueError("请仅传入需要更新的字段，不修改任务 ID 或工作记录摘要")
+    if patch.get("stage") == "S8" and data["stage"] not in ("S7", "S8"):
+        raise ValueError("先完成 S7 归档与发布检查，再处理工作树")
     previous = data["gates"].copy()
     for key, value in patch.items():
         if key in ("artifacts", "gates", "gate_versions") and isinstance(value, dict):
@@ -81,6 +139,9 @@ def update(data, patch):
                     data[key][name] = item
         else:
             data[key] = value
+
+    if "repositories" in patch and isinstance(data["repositories"], list):
+        data["cleanup"] = cleanup_status(data["repositories"])
 
     gates, versions = data["gates"], data["gate_versions"]
     if not isinstance(gates, dict) or not isinstance(versions, dict):
@@ -126,6 +187,12 @@ def main():
             update(data, json.load(sys.stdin))
 
     validate(data)
+    for repo in data["repositories"]:
+        tree = repo.get("worktree", {})
+        if tree.get("created_by_task") is True:
+            path = Path(tree["path"]).resolve()
+            if path == directory or path in directory.parents:
+                raise ValueError("接力记录必须放在本任务创建的工作树之外")
     digest = sha256(log.read_bytes()).hexdigest()
     if args.command == "show":
         if data.get("worklog_sha256", digest) != digest:
